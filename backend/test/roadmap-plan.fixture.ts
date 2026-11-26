@@ -1,0 +1,2 @@
+import { RoadmapPlan } from '../src/roadmap/roadmap-plan.schema';
+export function roadmapPlanFixture(id = '11111111-1111-4111-8111-111111111111'): RoadmapPlan { return { strategy: 'Build the core journey before pilot testing.', milestones: [{ title: 'Reservation prototype', description: 'Implement reservations and check the end-to-end flow with a test user.', featureIds: [id], targetDate: null }], risks: ['Team availability has not been confirmed.'] }; }

@@ -1,0 +1,132 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BusinessModelPage } from './BusinessModelPage';
+vi.mock('@/components/FinancialSimulator', () => ({ FinancialSimulator: () => <section>Financial simulator<label>Scenario draft<input defaultValue="" /></label></section> }));
+import { getProject, listProjects, SessionExpiredError } from '@/lib/projects';
+import { canvasSections, CanvasConflictError, getCanvas, saveCanvasSection, generateCanvas, getCanvasGenerationContext, type Canvas } from '@/lib/canvas';
+vi.mock('@/lib/projects', async original => ({ ...await original<typeof import('@/lib/projects')>(), getProject: vi.fn(), listProjects: vi.fn() }));
+vi.mock('@/lib/canvas', async original => ({ ...await original<typeof import('@/lib/canvas')>(), getCanvas: vi.fn(), saveCanvasSection: vi.fn(), generateCanvas: vi.fn(), getCanvasGenerationContext: vi.fn() }));
+const session = { accessToken: 'token', expiresAt: Date.now() + 3600000, user: { id: 'user', name: 'Alex', email: 'alex@example.com', createdAt: '2026-11-23' } };
+const project = { id: 'project', title: 'Campus Meals', ideaDescription: 'Affordable meals', createdAt: '2026-11-23' };
+const canvas: Canvas = { projectId: project.id, sections: Object.fromEntries(canvasSections.map(([key]) => [key, ''])) as Canvas['sections'], version: 0, updatedAt: null };
+beforeEach(() => {
+  vi.resetAllMocks(); vi.mocked(getCanvasGenerationContext).mockResolvedValue({ brief:{title:project.title},currentNotes:canvas.sections,previousEvaluation:null,assumptionEvidence:{records:[],total:0,omitted:0},canvasVersion:0,validationId:null }); vi.mocked(getProject).mockResolvedValue(project); vi.mocked(getCanvas).mockResolvedValue(canvas);
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+function start() { const expired = vi.fn(); render(<BusinessModelPage id="project" session={session} onLogout={vi.fn()} onExpired={expired} />); return expired; }
+describe('Business Model Canvas', () => {
+  it('switches views with keyboard navigation while preserving financial inputs and avoiding reloads', async () => {
+    start(); await screen.findByRole('button', { name: 'View Channels in Detailed View' });
+    expect(screen.getByRole('heading', { name: 'Business Model', level: 1 })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Canvas View' }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Financial Feasibility' })).toHaveFocus();
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Financial Feasibility');
+    fireEvent.change(screen.getByLabelText('Scenario draft'), { target: { value: '150' } });
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Financial Feasibility' }), { key: 'ArrowLeft' });
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Detailed View');
+    expect(screen.getByRole('button', { name: 'Edit Customer Segments' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Financial Feasibility' }));
+    expect(screen.getByLabelText('Scenario draft')).toHaveValue('150');
+    expect(getCanvas).toHaveBeenCalledTimes(1); expect(getProject).toHaveBeenCalledTimes(1);
+  });
+  it('retains reviewed AI draft edits when switching to financials and back', async () => {
+    vi.mocked(generateCanvas).mockResolvedValue({ sections: Object.fromEntries(canvasSections.map(([key]) => [key, 'Suggested notes'])) as Canvas['sections'], canvasVersion: 0, validationId: null, generatedAt: '2026-11-26T00:00:00Z' });
+    start(); await screen.findByRole('button', { name: 'View Channels in Detailed View' });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate with AI' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate Business Model' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Business Model' }));
+    fireEvent.click(await screen.findByRole('button', { name:'Channels' }));
+    fireEvent.change(screen.getByLabelText('Suggested Channels'), { target: { value: 'My unsaved draft' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Financial Feasibility' }));
+    expect(screen.getByRole('dialog', { name: 'Review your business model suggestions' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Detailed View' }));
+    expect(screen.getByLabelText('Suggested Channels')).toHaveValue('My unsaved draft');
+    expect(generateCanvas).toHaveBeenCalledTimes(1); expect(saveCanvasSection).not.toHaveBeenCalled();
+  });
+  it('previews saved lines without dropping full editor content and shares saves with Detailed View', async () => {
+    const full = '- Campus dining outlets\n- University administration\n- Student organizations\n- Fourth partner with complete notes';
+    vi.mocked(getCanvas).mockResolvedValue({ ...canvas, sections: { ...canvas.sections, keyPartnerships: full } });
+    vi.mocked(saveCanvasSection).mockResolvedValue({ ...canvas, sections: { ...canvas.sections, keyPartnerships: full + '\nNew partner' }, version: 1 });
+    start();
+    fireEvent.click(await screen.findByRole('button', { name: 'View Key Partnerships in Detailed View' }));
+    fireEvent.click(screen.getByRole('button', { name:'Edit Key Partnerships' }));
+    expect(screen.getByLabelText('Your notes')).toHaveValue(full);
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: full + '\nNew partner' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Section' }));
+    await screen.findByText('Key Partnerships saved.');
+    expect(saveCanvasSection).toHaveBeenCalledWith('token', 'project', 'keyPartnerships', full + '\nNew partner', 0);
+    fireEvent.click(screen.getByRole('tab', { name: 'Detailed View' }));
+    expect(screen.getByText(/Fourth partner with complete notes/).closest('ul')).toHaveTextContent('New partner');
+    fireEvent.click(screen.getByRole('tab', { name: 'Canvas View' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Key Partnerships in Detailed View' }));
+    fireEvent.click(screen.getByRole('button', { name:'Edit Key Partnerships' }));
+    expect(screen.getByLabelText('Your notes')).toHaveValue(full + '\nNew partner');
+  });
+  it('navigates the master-detail workspace without fetching a separate canvas', async () => {
+    start(); await screen.findByRole('button', { name:'View Channels in Detailed View' });
+    fireEvent.click(screen.getByRole('tab', { name:'Detailed View' }));
+    expect(screen.getByRole('region', { name:'Customer Segments' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name:'Next section' }));
+    expect(screen.getByRole('region', { name:'Value Propositions' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name:'Previous section' }));
+    expect(screen.getByRole('region', { name:'Customer Segments' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Next section'}));
+    fireEvent.click(screen.getByRole('tab', {name:'Canvas View'}));
+    fireEvent.click(screen.getByRole('tab', {name:'Detailed View'}));
+    expect(screen.getByRole('region', {name:'Value Propositions'})).toBeInTheDocument();
+    expect(getCanvas).toHaveBeenCalledTimes(1);
+  });
+  it('shows nine empty sections and saves a section with its version', async () => {
+    const saved: Canvas = { ...canvas, sections: { ...canvas.sections, customerSegments: 'University students' }, version: 1, updatedAt: '2026-11-25T00:00:00Z' };
+    vi.mocked(saveCanvasSection).mockResolvedValue(saved); start();
+    await screen.findByRole('button', { name: 'View Customer Segments in Detailed View' });
+    for (const [, label] of canvasSections) expect(screen.getByRole('heading', { name: label })).toBeInTheDocument();
+    expect(screen.getByText('0 of 9')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Customer Segments in Detailed View' }));
+    fireEvent.click(screen.getByRole('button', { name:'Edit Customer Segments' }));
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: 'University students' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Section' }));
+    expect(await screen.findByText('Customer Segments saved.')).toBeInTheDocument();
+    expect(saveCanvasSection).toHaveBeenCalledWith('token', project.id, 'customerSegments', 'University students', 0);
+    expect(screen.getByText('1 of 9')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Dismiss notification'}));
+    expect(screen.queryByText('Customer Segments saved.')).not.toBeInTheDocument();
+    expect(screen.getByText('University students')).toBeInTheDocument();
+  });
+  it('clears an existing section and protects unsaved edits on close', async () => {
+    vi.mocked(getCanvas).mockResolvedValue({ ...canvas, sections: { ...canvas.sections, channels: 'Campus events' }, version: 2 });
+    vi.mocked(saveCanvasSection).mockResolvedValue({ ...canvas, version: 3 }); start();
+    fireEvent.click(await screen.findByRole('button', { name: 'View Channels in Detailed View' }));
+    fireEvent.click(screen.getByRole('button', { name:'Edit Channels' }));
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('heading', { name: 'Discard changes?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Section' }));
+    await waitFor(() => expect(saveCanvasSection).toHaveBeenCalledWith('token', project.id, 'channels', '', 2));
+    expect(await screen.findByText('Channels saved.')).toBeInTheDocument();
+    expect(screen.getByText('0 of 9')).toBeInTheDocument();
+  });
+  it('preserves local text on conflict and requires a reload before another save', async () => {
+    vi.mocked(saveCanvasSection).mockRejectedValue(new CanvasConflictError()); start();
+    fireEvent.click(await screen.findByRole('button', { name: 'View Channels in Detailed View' }));
+    fireEvent.click(screen.getByRole('button', { name:'Edit Channels' }));
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: 'My unsaved notes' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Section' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed in another session');
+    expect(screen.getByLabelText('Your notes')).toHaveValue('My unsaved notes');
+    expect(screen.getByRole('button', { name: 'Save Section' })).toBeDisabled();
+  });
+  it('handles expired authentication', async () => {
+    vi.mocked(getCanvas).mockRejectedValue(new SessionExpiredError()); const expired = start();
+    await waitFor(() => expect(expired).toHaveBeenCalledOnce());
+  });
+  it('shows a project picker from the sidebar entry point', async () => {
+    vi.mocked(listProjects).mockResolvedValue({ items: [project], total: 1, page: 1, pageSize: 12 });
+    render(<BusinessModelPage session={session} onLogout={vi.fn()} onExpired={vi.fn()} />);
+    expect(await screen.findByRole('link', { name: /Campus Meals/ })).toHaveAttribute('href', '#/projects/project/business-model');
+    expect(getCanvas).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,1 @@
+export interface EvidenceContext { total: number; omitted: number; records: { id: string; sourceEvaluationId: string; version: number; updatedAt: string; assumption: string; testingMethod: string; status: string; findings: string }[] }

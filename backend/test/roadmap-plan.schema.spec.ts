@@ -1,0 +1,6 @@
+import { validateRoadmapPlan } from '../src/roadmap/roadmap-plan.schema';
+import { roadmapPlanFixture } from './roadmap-plan.fixture';
+describe('Roadmap draft validation', () => {
+  it('accepts valid undated and user-dated plans', () => { expect(validateRoadmapPlan(roadmapPlanFixture())).toEqual(roadmapPlanFixture()); const p = roadmapPlanFixture(); p.milestones[0].targetDate = '2027-02-28'; expect(validateRoadmapPlan(p).milestones[0].targetDate).toBe('2027-02-28'); });
+  it.each([null, {}, { ...roadmapPlanFixture(), extra: true }, { ...roadmapPlanFixture(), milestones: [] }, { ...roadmapPlanFixture(), milestones: [{ ...roadmapPlanFixture().milestones[0], featureIds: [] }] }, { ...roadmapPlanFixture(), milestones: [{ ...roadmapPlanFixture().milestones[0], featureIds: ['invalid'] }] }, { ...roadmapPlanFixture(), milestones: [{ ...roadmapPlanFixture().milestones[0], targetDate: '2027-02-30' }] }, { ...roadmapPlanFixture(), risks: ['x'.repeat(501)] }, { ...roadmapPlanFixture(), milestones: [roadmapPlanFixture().milestones[0], { ...roadmapPlanFixture().milestones[0], title: 'Duplicate assignment' }] }])('rejects malformed, impossible, or duplicate assignments', value => expect(() => validateRoadmapPlan(value)).toThrow());
+});

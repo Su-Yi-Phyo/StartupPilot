@@ -1,0 +1,7 @@
+import { useState, type FormEvent } from 'react';
+import { resendVerification } from '@/lib/identity';
+export function ResendVerification({ initialEmail = '' }: { initialEmail?: string }) {
+  const [email, setEmail] = useState(initialEmail), [pending, setPending] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
+  async function submit(e: FormEvent) { e.preventDefault(); if (pending) return; setPending(true); setError(''); setMessage(''); try { const result = await resendVerification(email.trim().toLowerCase()); setMessage(result.message); sessionStorage.setItem('pendingVerification', JSON.stringify({ email: email.trim().toLowerCase(), sent: true, sentAt: Date.now() })); window.location.hash = '#/verify-email'; } catch (e) { setError(e instanceof Error ? e.message : 'Unable to request a confirmation email.'); } finally { setPending(false); } }
+  return <details className="resend-confirmation"><summary>Resend confirmation email</summary><form onSubmit={submit} aria-label="Resend confirmation email"><label>Email address<input type="email" required maxLength={254} autoComplete="email" value={email} disabled={pending} onChange={e => setEmail(e.target.value)} /></label><button type="submit" className="primary-button" disabled={pending}>{pending ? 'Requesting email…' : 'Send confirmation email'}</button>{message && <p role="status">{message}</p>}{error && <p role="alert" className="request-error">{error}</p>}</form></details>;
+}
